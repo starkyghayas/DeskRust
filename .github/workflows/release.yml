@@ -1,11 +1,11 @@
-name: Package Windows preview
+name: Package Windows release
 on:
   workflow_dispatch:
     inputs:
       tag:
         description: Existing release tag
         required: true
-        default: v0.1.0
+        default: v0.2.0
 permissions:
   contents: write
 jobs:
@@ -28,7 +28,58 @@ jobs:
           cp target/x86_64-pc-windows-gnu/release/deskrust.exe target/
           cd target
           sha256sum setup.exe deskrust.exe > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries
+          path: |
+            target/setup.exe
+            target/deskrust.exe
+            target/SHA256SUMS
+  verify:
+    needs: package
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      measurement: ${{ steps.sample.outputs.measurement }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+      - id: sample
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\DeskRust"
+          if ((Start-Process .\setup.exe -ArgumentList '/S' -Wait -PassThru).ExitCode -ne 0) { throw "Install failed" }
+          if ((Get-FileHash "$dir\deskrust.exe").Hash -ne (Get-FileHash .\deskrust.exe).Hash) { throw "Wrong executable" }
+          $app = Start-Process "$dir\deskrust.exe" -ArgumentList '--quiet' -PassThru
+          Start-Sleep 2
+          $app.Refresh()
+          $start = $app.TotalProcessorTime
+          Start-Sleep 10
+          $app.Refresh()
+          if ($app.HasExited -or $app.MainWindowHandle -ne 0) { throw "Background startup failed" }
+          $cpu = ($app.TotalProcessorTime - $start).TotalMilliseconds
+          $ws = [math]::Round($app.WorkingSet64 / 1MB,2)
+          $measurement = "Windows CI idle sample for DeskRust alone (quiet mode): $ws MiB working set, $cpu ms CPU time over 10 seconds."
+          Write-Host $measurement
+          "measurement=$measurement" >> $env:GITHUB_OUTPUT
+          Stop-Process -Id $app.Id
+          $app.WaitForExit()
+          Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
+          if (Test-Path "$dir\deskrust.exe") { throw "Uninstall failed" }
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
       - env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SAMPLE: ${{ needs.verify.outputs.measurement }}
         run: |
-          gh release create "$TAG" --verify-tag --prerelease --title "DeskRust $TAG Windows x64 preview" --notes "Run setup.exe and open DeskRust from Start or use the portable deskrust.exe. Ctrl+Alt+Shift+X exits. Unsigned preview pending interactive Windows testing. Requires DWM. No memory savings verified." target/setup.exe target/deskrust.exe target/SHA256SUMS
+          sha256sum -c SHA256SUMS
+          gh release create "$TAG" --verify-tag --title "DeskRust $TAG Windows x64" --notes "Unsigned native Rust window utility. Install setup.exe and open DeskRust from Start. Ctrl+Alt+Shift+H shows shortcuts. Windows DWM remains required. $SAMPLE No system savings or interactive performance verified." setup.exe deskrust.exe SHA256SUMS

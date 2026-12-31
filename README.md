@@ -1,6 +1,6 @@
 # DeskRust
 
-Experimental native Rust keyboard window manager for Windows 10 and 11 x64.
+Native Rust keyboard window manager for Windows 10 and 11 x64.
 Windows remains responsible for composition. DeskRust sleeps in the Windows
 message loop between events. It adds a process and has no measured RAM
 savings. It does not replace or modify dwm.exe.
@@ -21,13 +21,19 @@ Hold **Ctrl + Alt + Shift** and press a key from the table.
 | 8 / 9 | Bottom left / right quarter |
 | M / R | Maximize / restore from maximized |
 | T | Toggle always on top |
+| 0 / C | Center at two-thirds size / current size |
+| U / N | Undo last layout on same window / minimize |
+| A / H | Toggle snap motion for this session / help |
+| P | Toggle one live DWM thumbnail (bottom right) |
 | X | Exit DeskRust |
 
 Snapping uses the current monitor's work area. Borderless, fixed-size,
 elevated or minimum-size constrained windows may ignore some actions.
 A shortcut conflict prevents startup. Toggle pinned windows back before
 exiting if desired. Exit before updating or removing via Windows Settings.
-No automatic startup, compositor, visual effects or settings dashboard in v0.1.
+Select instant snapping and optional sign-in startup in setup. DeskRust respects the Windows client animation preference. Use --quiet to skip help and --instant to skip animated moves. Close thumbnails with P to release resources. Protected content may appear blank.
+
+Windows handles composition, virtual desktops, task switching, system effects, HDR and frame scheduling. DeskRust does not provide a separate compositor or settings dashboard. See [Microsoft on mandatory composition](https://github.com/MicrosoftDocs/win32/blob/docs/desktop-src/w8cookbook/desktop-window-manager-is-always-on.md) and [live thumbnails](https://github.com/MicrosoftDocs/win32/blob/docs/desktop-src/dwm/thumbnail-ovw.md).
 
 ## Build
 

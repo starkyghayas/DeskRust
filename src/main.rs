@@ -37,7 +37,10 @@ fn main() {
         UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     };
     use windows_sys::core::w;
-    let keys = b"123456789MRTX";
+    let keys = b"0123456789MRTXNCAHUP";
+    let mut animate = !std::env::args_os().any(|a| a == "--instant");
+    let mut undo = None;
+    let mut panel = None;
     // All handles are borrowed from User32 on the message thread. Output
     // structs are initialized before passing writable pointers to Win32.
     unsafe {
@@ -61,27 +64,41 @@ fn main() {
                 return;
             }
         }
-        if MessageBoxW(
-            null_mut(),
-            w!(
-                "Hold Ctrl + Alt + Shift and press\n\n1 / 2     Left / right half\n3 / 4 / 5     Left / middle / right third\n6 / 7     Upper left / right quarter\n8 / 9     Lower left / right quarter\nM     Maximize\nR     Restore\nT     Toggle always on top\nX     Exit DeskRust\n\nOK starts background controls. Cancel exits."
-            ),
-            w!("DeskRust  •  Window shortcuts"),
-            MB_OKCANCEL,
-        ) != IDOK
-        {
+        let help = || {
+            MessageBoxW(
+                null_mut(),
+                w!(
+                    "Ctrl + Alt + Shift with\n\n1 / 2    Left / right half\n3 / 4 / 5    Thirds\n6 / 7 / 8 / 9    Quarters\n0    Centered two-thirds\nC    Center current size\nU    Undo last layout on same window\nN / M / R    Minimize / maximize / restore\nT    Toggle always on top\nP    Toggle live thumbnail\nA    Toggle snap animation\nH    Show help\nX    Exit DeskRust"
+                ),
+                w!("DeskRust  •  Window shortcuts"),
+                MB_OKCANCEL,
+            )
+        };
+        if !std::env::args_os().any(|a| a == "--quiet") && help() != IDOK {
             return;
         }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message != WM_HOTKEY {
+                DispatchMessageW(&msg);
                 continue;
             }
             let key = msg.wParam as u8;
             if key == b'X' {
                 break;
             }
+            if key == b'H' {
+                help();
+                continue;
+            }
+            if key == b'A' {
+                animate = !animate;
+                continue;
+            }
             let h = GetForegroundWindow();
+            if key == b'P' && panel.take().is_some() {
+                continue;
+            }
             if h.is_null()
                 || h == GetShellWindow()
                 || h == GetDesktopWindow()
@@ -90,6 +107,29 @@ fn main() {
                 continue;
             }
             match key {
+                b'P' => {
+                    panel = thumbnail::Panel::open(h);
+                    if panel.is_none() {
+                        MessageBoxW(
+                            null_mut(),
+                            w!("Live thumbnail unavailable."),
+                            w!("DeskRust"),
+                            MB_ICONWARNING,
+                        );
+                    }
+                }
+                b'N' => {
+                    ShowWindowAsync(h, SW_MINIMIZE);
+                }
+                b'U' => {
+                    if let Some((window, pid, placement)) = undo {
+                        let mut current = 0;
+                        GetWindowThreadProcessId(h, &mut current);
+                        if window == h && pid == current && SetWindowPlacement(h, &placement) != 0 {
+                            undo = None;
+                        }
+                    }
+                }
                 b'M' => {
                     ShowWindowAsync(h, SW_MAXIMIZE);
                 }
@@ -108,7 +148,7 @@ fn main() {
                         SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
                     );
                 }
-                b'1'..=b'9' => {
+                b'0'..=b'9' | b'C' => {
                     if GetWindowLongW(h, GWL_STYLE) as u32 & WS_THICKFRAME == 0 {
                         continue;
                     }
@@ -123,6 +163,7 @@ fn main() {
                     }
                     let r = info.rcWork;
                     let (col, cols, row, rows) = match key {
+                        b'0' | b'C' => (0, 1, 0, 1),
                         b'1' | b'2' => (key - b'1', 2, 0, 1),
                         b'3'..=b'5' => (key - b'3', 3, 0, 1),
                         _ => ((key - b'6') % 2, 2, (key - b'6') / 2, 2),
@@ -131,18 +172,74 @@ fn main() {
                         tile(r.left, r.right - r.left, col.into(), (col + 1).into(), cols);
                     let (y, height) =
                         tile(r.top, r.bottom - r.top, row.into(), (row + 1).into(), rows);
-                    if IsZoomed(h) != 0 {
+                    let mut old = WINDOWPLACEMENT {
+                        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                        ..Default::default()
+                    };
+                    let mut pid = 0;
+                    GetWindowThreadProcessId(h, &mut pid);
+                    if GetWindowPlacement(h, &mut old) == 0 {
+                        continue;
+                    }
+                    undo = Some((h, pid, old));
+                    let zoomed = IsZoomed(h) != 0;
+                    if zoomed {
                         ShowWindowAsync(h, SW_RESTORE);
                     }
-                    SetWindowPos(
-                        h,
-                        null_mut(),
-                        x,
-                        y,
-                        width,
-                        height,
-                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
-                    );
+                    let mut from = windows_sys::Win32::Foundation::RECT::default();
+                    if GetWindowRect(h, &mut from) == 0 {
+                        continue;
+                    }
+                    let start = [
+                        from.left,
+                        from.top,
+                        from.right - from.left,
+                        from.bottom - from.top,
+                    ];
+                    let goal = match key {
+                        b'C' => center([x, y, width, height], start[2], start[3]),
+                        b'0' => center([x, y, width, height], width * 2 / 3, height * 2 / 3),
+                        _ => [x, y, width, height],
+                    };
+                    let place = |[x, y, w, hgt]: [i32; 4]| {
+                        SetWindowPos(
+                            h,
+                            null_mut(),
+                            x,
+                            y,
+                            w,
+                            hgt,
+                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                        )
+                    };
+                    let mut enabled = 0i32;
+                    if animate
+                        && !zoomed
+                        && start != goal
+                        && SystemParametersInfoW(
+                            SPI_GETCLIENTAREAANIMATION,
+                            0,
+                            (&mut enabled as *mut i32).cast(),
+                            0,
+                        ) != 0
+                        && enabled != 0
+                    {
+                        let begin = std::time::Instant::now();
+                        // Wait for composition only while moving, with a frame cap.
+                        for _ in 0..30 {
+                            if windows_sys::Win32::Graphics::Dwm::DwmFlush() < 0 {
+                                break;
+                            }
+                            let t = begin.elapsed().as_secs_f64() / 0.14;
+                            if t >= 1.0 {
+                                break;
+                            }
+                            if place(frame(start, goal, t)) == 0 {
+                                break;
+                            }
+                        }
+                    }
+                    place(goal);
                 }
                 _ => (),
             }
@@ -150,3 +247,34 @@ fn main() {
         // Thread hotkeys are released when this thread terminates.
     }
 }
+
+fn center([x, y, w, h]: [i32; 4], width: i32, height: i32) -> [i32; 4] {
+    let (a, b) = (width.min(w), height.min(h));
+    [x + (w - a) / 2, y + (h - b) / 2, a, b]
+}
+
+fn frame(from: [i32; 4], to: [i32; 4], t: f64) -> [i32; 4] {
+    let progress = 1.0 - (1.0 - t).powi(3);
+    std::array::from_fn(|i| (from[i] as f64 + (to[i] - from[i]) as f64 * progress).round() as i32)
+}
+
+#[test]
+fn center_bounds() {
+    assert_eq!(
+        center([-1200, 40, 1200, 800], 800, 900),
+        [-1000, 40, 800, 800]
+    );
+}
+#[test]
+fn motion() {
+    let a = [-400, 30, 900, 800];
+    let b = [100, 0, 300, 200];
+    assert_eq!(frame(a, b, 0.), a);
+    assert_eq!(frame(a, b, 1.), b);
+    for i in 1..=100 {
+        let t = i as f64 / 100.;
+        assert!(frame(a, b, t)[0] >= frame(a, b, t - 0.01)[0]);
+    }
+}
+#[cfg(windows)]
+mod thumbnail;
