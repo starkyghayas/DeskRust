@@ -5,7 +5,7 @@ on:
       tag:
         description: Existing release tag
         required: true
-        default: v0.2.0
+        default: v0.2.1
 permissions:
   contents: write
 jobs:
@@ -56,6 +56,8 @@ jobs:
           $app = Start-Process "$dir\deskrust.exe" -ArgumentList '--quiet' -PassThru
           Start-Sleep 2
           $app.Refresh()
+          $second = Start-Process "$dir\deskrust.exe" -ArgumentList "--quiet" -PassThru
+          if (!$second.WaitForExit(5000) -or $second.ExitCode -ne 0) { throw "Duplicate launch failed" }
           $start = $app.TotalProcessorTime
           Start-Sleep 10
           $app.Refresh()
@@ -84,4 +86,4 @@ jobs:
           SAMPLE: ${{ needs.verify.outputs.measurement }}
         run: |
           sha256sum -c SHA256SUMS
-          gh release create "$TAG" --verify-tag --title "DeskRust $TAG Windows x64" --notes "Unsigned native Rust window utility. Install setup.exe and open DeskRust from Start. Ctrl+Alt+Shift+H shows shortcuts. Windows DWM remains required. $SAMPLE No system savings or interactive performance verified." setup.exe deskrust.exe SHA256SUMS
+          gh release create "$TAG" --verify-tag --title "DeskRust $TAG Windows x64" --notes "Unsigned native Rust window utility. Install setup.exe and open DeskRust from Start. Ctrl+Alt+H (fallback Ctrl+Alt+Shift+H) shows shortcuts. Windows DWM remains required. $SAMPLE No system savings or interactive performance verified." setup.exe deskrust.exe SHA256SUMS

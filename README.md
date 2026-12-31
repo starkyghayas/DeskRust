@@ -11,7 +11,7 @@ Download the unsigned setup.exe from GitHub Releases into a clean folder,
 verify its SHA-256 against SHA256SUMS, run it and open DeskRust from Start.
 Alternatively run the portable deskrust.exe. Click OK to enable shortcuts.
 
-Hold **Ctrl + Alt + Shift** and press a key from the table.
+Hold **Ctrl + Alt** and press a key from the table.
 
 | Key | Active window action |
 | --- | --- |
@@ -29,7 +29,7 @@ Hold **Ctrl + Alt + Shift** and press a key from the table.
 
 Snapping uses the current monitor's work area. Borderless, fixed-size,
 elevated or minimum-size constrained windows may ignore some actions.
-A shortcut conflict prevents startup. Toggle pinned windows back before
+Busy keys try Ctrl + Alt + Shift instead. The help dialog lists exceptions. Keys busy on both combinations are skipped. Toggle pinned windows back before
 exiting if desired. Exit before updating or removing via Windows Settings.
 Select instant snapping and optional sign-in startup in setup. DeskRust respects the Windows client animation preference. Use --quiet to skip help and --instant to skip animated moves. Close thumbnails with P to release resources. Protected content may appear blank.
 

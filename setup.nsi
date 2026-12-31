@@ -15,7 +15,7 @@ Section "DeskRust (Windows DWM stays enabled)"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\DeskRust.lnk" "$INSTDIR\deskrust.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "DeskRust"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "0.2.0"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "0.2.1"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
 SectionEnd
 Section /o "Instant snapping (skip DeskRust animations)"

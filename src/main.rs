@@ -45,36 +45,67 @@ fn main() {
     // structs are initialized before passing writable pointers to Win32.
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        for &key in keys {
-            if RegisterHotKey(
-                null_mut(),
-                key.into(),
-                MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
-                key.into(),
-            ) == 0
-            {
+        use windows_sys::Win32::{
+            Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
+            System::Threading::CreateMutexW,
+        };
+        // Keep the session-local handle open for the process lifetime.
+        let instance = CreateMutexW(std::ptr::null(), 0, w!("Local\\DeskRust.Hotkeys"));
+        let quiet = std::env::args_os().any(|a| a == "--quiet");
+        if instance.is_null() || GetLastError() == ERROR_ALREADY_EXISTS {
+            if !quiet {
+                let reason = if instance.is_null() {
+                    w!("Unable to initialize DeskRust.")
+                } else {
+                    w!(
+                        "DeskRust is already running. Press Ctrl+Alt+H or Ctrl+Alt+Shift+H for shortcuts."
+                    )
+                };
+                MessageBoxW(null_mut(), reason, w!("DeskRust"), MB_OK);
+            }
+            return;
+        }
+        let (alternate, missing) = bind(keys, |key, shift| {
+            let mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT | if shift { MOD_SHIFT } else { 0 };
+            RegisterHotKey(null_mut(), key.into(), mods, key.into()) != 0
+        });
+        if missing.len() == keys.len() {
+            if !quiet {
                 MessageBoxW(
                     null_mut(),
-                    w!(
-                        "A shortcut is busy. Check if DeskRust is already running. DeskRust will exit."
-                    ),
+                    w!("All shortcuts are busy. Close other DeskRust versions and try again."),
                     w!("DeskRust"),
                     MB_ICONWARNING,
                 );
-                return;
             }
+            return;
         }
+        let mut instructions = String::from(
+            "Ctrl + Alt with\n\n1 / 2    Left / right half\n3 / 4 / 5    Thirds\n6 / 7 / 8 / 9    Quarters\n0    Centered two-thirds\nC    Center current size\nU    Undo last layout on same window\nN / M / R    Minimize / maximize / restore\nT    Toggle always on top\nP    Toggle live thumbnail\nA    Toggle snap animation\nH    Show help\nX    Exit DeskRust",
+        );
+        if !alternate.is_empty() {
+            instructions.push_str(&format!(
+                "\n\nUse Ctrl + Alt + Shift for these keys instead: {alternate}"
+            ));
+        }
+        if !missing.is_empty() {
+            instructions.push_str(&format!("\n\nUnavailable keys: {missing}"));
+        }
+        if missing.contains('X') {
+            instructions.push_str("\nUse Task Manager to exit.");
+        }
+        let text: Vec<u16> = instructions.encode_utf16().chain([0]).collect();
         let help = || {
             MessageBoxW(
                 null_mut(),
-                w!(
-                    "Ctrl + Alt + Shift with\n\n1 / 2    Left / right half\n3 / 4 / 5    Thirds\n6 / 7 / 8 / 9    Quarters\n0    Centered two-thirds\nC    Center current size\nU    Undo last layout on same window\nN / M / R    Minimize / maximize / restore\nT    Toggle always on top\nP    Toggle live thumbnail\nA    Toggle snap animation\nH    Show help\nX    Exit DeskRust"
-                ),
+                text.as_ptr(),
                 w!("DeskRust  •  Window shortcuts"),
                 MB_OKCANCEL,
             )
         };
-        if !std::env::args_os().any(|a| a == "--quiet") && help() != IDOK {
+        if (!quiet || alternate.contains('H') || missing.contains('H') || missing.contains('X'))
+            && help() != IDOK
+        {
             return;
         }
         let mut msg = MSG::default();
@@ -278,3 +309,38 @@ fn motion() {
 }
 #[cfg(windows)]
 mod thumbnail;
+
+fn bind(keys: &[u8], mut register: impl FnMut(u8, bool) -> bool) -> (String, String) {
+    let mut alternate = String::new();
+    let mut missing = String::new();
+    for &key in keys {
+        if !register(key, false) {
+            if register(key, true) {
+                alternate.push(key as char);
+            } else {
+                missing.push(key as char);
+            }
+        }
+    }
+    (alternate, missing)
+}
+
+#[test]
+fn conflicts_do_not_block_later_keys() {
+    let mut calls = vec![];
+    let result = bind(b"1HX", |key, shift| {
+        calls.push((key, shift));
+        key == b'X' || (key == b'H' && shift)
+    });
+    assert_eq!(result, ("H".into(), "1".into()));
+    assert_eq!(
+        calls,
+        [
+            (b'1', false),
+            (b'1', true),
+            (b'H', false),
+            (b'H', true),
+            (b'X', false)
+        ]
+    );
+}
