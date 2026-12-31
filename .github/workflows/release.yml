@@ -70,6 +70,8 @@ jobs:
           Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
           if (Test-Path "$dir\deskrust.exe") { throw "Uninstall failed" }
   publish:
+    env:
+      TAG: ${{ inputs.tag }}
     needs: verify
     runs-on: ubuntu-latest
     steps:
